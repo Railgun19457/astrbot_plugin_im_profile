@@ -28,7 +28,7 @@ class IMProfilePlugin(Star):
 
         self.settings: IMProfileSettings = IMProfileSettings(llm_tool_options=set())
         self.llm_tool_options: set[str] = set()
-        self.profile_service = IMProfileService()
+        self.profile_service = IMProfileService(context=context)
 
         self._load_config()
         self._register_llm_tools()
@@ -150,4 +150,4 @@ class IMProfilePlugin(Star):
         event: AstrMessageEvent,
         user_id: str | None,
     ) -> tuple[str, str, bool]:
-        return self.profile_service.resolve_avatar(event=event, user_id=user_id)
+        return await self.profile_service.get_avatar_info(event=event, user_id=user_id)

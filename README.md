@@ -5,7 +5,7 @@
 ## 让 Bot 可以通过 LLM Tool 管理自身资料
 
 > [!note]
-> 当前版本仅支持 QQ 平台 (`aiocqhttp` / NapCat)。
+> `aiocqhttp` / NapCat 支持资料修改和头像查询。QQ 官机（WebSocket / Webhook）支持头像查询，官机资料在 QQ 开放平台管理。
 
 ***
 
@@ -35,7 +35,7 @@
 
 - `get_avatar`
   - 功能：查询头像 URL，并在可下载时返回图片内容
-  - 参数：`user_id`（可选，不填默认查询 Bot 自身）
+  - 参数：`user_id`（可选，可填 QQ 号或当前官机下的用户 OpenID，不填默认查询 Bot 自身）
 
 ### 配置项
 
@@ -60,6 +60,6 @@
 
 ### 注意事项
 
-- 当前仅适配 QQ（`aiocqhttp` / NapCat），其他平台会返回不支持提示
+- 查询 QQ 官机自身头像或 OpenID 头像，需要 AstrBot 4.30.4 或以上版本，以及已启用的 QQ 官机增强 0.3.0 或以上版本。直接按 QQ 号查询头像仍走原有头像地址。
 - 修改群名片需要群上下文，或显式提供 `group_id`
 - NapCat 侧权限不足时，相关接口调用可能失败

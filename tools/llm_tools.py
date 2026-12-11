@@ -6,14 +6,13 @@ from pathlib import Path
 from typing import Any
 
 import mcp
-from pydantic import Field
-from pydantic.dataclasses import dataclass as pydantic_dataclass
-
 from astrbot.api import logger
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.tool import FunctionTool, ToolExecResult
 from astrbot.core.astr_agent_context import AstrAgentContext
 from astrbot.core.utils.io import download_image_by_url
+from pydantic import Field
+from pydantic.dataclasses import dataclass as pydantic_dataclass
 
 
 class _BaseIMProfileTool(FunctionTool[AstrAgentContext]):
@@ -156,14 +155,14 @@ class IMProfileSetGroupCardTool(_BaseIMProfileTool):
 @pydantic_dataclass
 class IMProfileGetAvatarTool(_BaseIMProfileTool):
     name: str = "get_avatar"
-    description: str = "获取 Bot 自身或指定 QQ 用户的头像图片与 URL。"
+    description: str = "获取 Bot 自身或指定 QQ 用户的头像图片与 URL。官机场景支持当前 Bot 下的 OpenID。"
     parameters: dict = Field(
         default_factory=lambda: {
             "type": "object",
             "properties": {
                 "user_id": {
                     "type": "string",
-                    "description": "可选。目标 QQ 用户 ID，不填时默认查询 Bot 自身。",
+                    "description": "可选。QQ 号或当前官机下的用户 OpenID，省略时查询 Bot 自身。",
                 }
             },
         }
