@@ -1,4 +1,13 @@
 ## 更新日志
+
+#### v0.0.5
+- 修复未来任务中缺少事件客户端导致 QQ 资料修改失败的问题（[#1](https://github.com/Railgun19457/astrbot_plugin_im_profile/issues/1)）
+- 四个工具新增可选参数 `platform_id`，默认使用当前实例，仅管理员可跨实例操作
+- 未来任务查询自身头像或修改群名片时，可从目标实例获取登录 QQ 号。跨实例修改群名片需指定 `group_id`
+
+#### v0.0.4
+- 支持 QQ 官机（WebSocket / Webhook）查询自身头像和用户头像
+
 #### v0.0.3
 - 修改函数名称
 

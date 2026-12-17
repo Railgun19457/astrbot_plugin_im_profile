@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, ClassVar
 
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, filter
@@ -14,7 +14,7 @@ from .tools import build_llm_tools
 
 
 class IMProfilePlugin(Star):
-    LLM_TOOL_NAME_BY_OPTION = {
+    LLM_TOOL_NAME_BY_OPTION: ClassVar[dict[str, str]] = {
         "profile": "set_profile",
         "avatar": "set_avatar",
         "group_card": "set_group_card",
@@ -110,20 +110,28 @@ class IMProfilePlugin(Star):
         nickname: str,
         personal_note: str,
         sex: str,
+        platform_id: str | None = None,
     ) -> str:
         return await self.profile_service.set_profile(
             event=event,
+            platform_id=platform_id,
             nickname=nickname,
             personal_note=personal_note,
             sex=sex,
         )
 
-    async def set_avatar(self, event: AstrMessageEvent, avatar_url: str) -> str:
-        return await self.profile_service.set_avatar(event=event, avatar_url=avatar_url)
+    async def set_avatar(
+        self, event: AstrMessageEvent, avatar_url: str, platform_id: str | None = None
+    ) -> str:
+        return await self.profile_service.set_avatar(
+            event=event, platform_id=platform_id, avatar_url=avatar_url
+        )
 
-    async def set_signature(self, event: AstrMessageEvent, signature: str) -> str:
+    async def set_signature(
+        self, event: AstrMessageEvent, signature: str, platform_id: str | None = None
+    ) -> str:
         return await self.profile_service.set_signature(
-            event=event, signature=signature
+            event=event, platform_id=platform_id, signature=signature
         )
 
     async def set_group_card(
@@ -131,9 +139,11 @@ class IMProfilePlugin(Star):
         event: AstrMessageEvent,
         card: str,
         group_id: str | None,
+        platform_id: str | None = None,
     ) -> str:
         return await self.profile_service.set_group_card(
             event=event,
+            platform_id=platform_id,
             card=card,
             group_id=group_id,
         )
@@ -142,12 +152,18 @@ class IMProfilePlugin(Star):
         self,
         event: AstrMessageEvent,
         user_id: str | None,
+        platform_id: str | None = None,
     ) -> str:
-        return await self.profile_service.get_avatar_url(event=event, user_id=user_id)
+        return await self.profile_service.get_avatar_url(
+            event=event, platform_id=platform_id, user_id=user_id
+        )
 
     async def get_avatar_info(
         self,
         event: AstrMessageEvent,
         user_id: str | None,
+        platform_id: str | None = None,
     ) -> tuple[str, str, bool]:
-        return await self.profile_service.get_avatar_info(event=event, user_id=user_id)
+        return await self.profile_service.get_avatar_info(
+            event=event, platform_id=platform_id, user_id=user_id
+        )

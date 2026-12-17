@@ -15,6 +15,13 @@ from pydantic import Field
 from pydantic.dataclasses import dataclass as pydantic_dataclass
 
 
+def _platform_id_schema() -> dict[str, str]:
+    return {
+        "type": "string",
+        "description": "可选。AstrBot 平台实例 ID，默认当前实例。仅管理员可指定其他实例，请勿猜测 ID。",
+    }
+
+
 class _BaseIMProfileTool(FunctionTool[AstrAgentContext]):
     plugin: Any = None
 
@@ -40,6 +47,7 @@ class IMProfileSetProfileTool(_BaseIMProfileTool):
         default_factory=lambda: {
             "type": "object",
             "properties": {
+                "platform_id": _platform_id_schema(),
                 "nickname": {
                     "type": "string",
                     "description": "可选。新的 QQ 昵称。",
@@ -63,6 +71,7 @@ class IMProfileSetProfileTool(_BaseIMProfileTool):
     ) -> ToolExecResult:
         plugin = self.plugin
         event = self._get_event(context)
+        platform_id = self._as_text(kwargs.get("platform_id")) or None
         if not plugin or not event:
             return "修改资料失败，请在消息上下文中重试。"
 
@@ -72,7 +81,9 @@ class IMProfileSetProfileTool(_BaseIMProfileTool):
 
         return await plugin._run_llm_tool(
             "set_profile",
-            lambda: plugin.set_profile(event, nickname, personal_note, sex),
+            lambda: plugin.set_profile(
+                event, nickname, personal_note, sex, platform_id=platform_id
+            ),
             "修改资料失败，请稍后重试。",
         )
 
@@ -85,10 +96,11 @@ class IMProfileSetAvatarTool(_BaseIMProfileTool):
         default_factory=lambda: {
             "type": "object",
             "properties": {
+                "platform_id": _platform_id_schema(),
                 "avatar_url": {
                     "type": "string",
                     "description": "头像文件 URL 。",
-                }
+                },
             },
             "required": ["avatar_url"],
         }
@@ -101,13 +113,14 @@ class IMProfileSetAvatarTool(_BaseIMProfileTool):
     ) -> ToolExecResult:
         plugin = self.plugin
         event = self._get_event(context)
+        platform_id = self._as_text(kwargs.get("platform_id")) or None
         if not plugin or not event:
             return "修改头像失败，请在消息上下文中重试。"
 
         avatar_url = self._as_text(kwargs.get("avatar_url", ""))
         return await plugin._run_llm_tool(
             "set_avatar",
-            lambda: plugin.set_avatar(event, avatar_url),
+            lambda: plugin.set_avatar(event, avatar_url, platform_id=platform_id),
             "修改头像失败，请稍后重试。",
         )
 
@@ -115,18 +128,19 @@ class IMProfileSetAvatarTool(_BaseIMProfileTool):
 @pydantic_dataclass
 class IMProfileSetGroupCardTool(_BaseIMProfileTool):
     name: str = "set_group_card"
-    description: str = "修改 Bot 在当前群聊中的 群名片/群昵称。"
+    description: str = "修改 Bot 在指定群聊中的群名片/群昵称。"
     parameters: dict = Field(
         default_factory=lambda: {
             "type": "object",
             "properties": {
+                "platform_id": _platform_id_schema(),
                 "card": {
                     "type": "string",
                     "description": "新的群名片。",
                 },
                 "group_id": {
                     "type": "string",
-                    "description": "可选。目标群号；不填时默认取当前消息所在群。",
+                    "description": "目标群号，默认当前群。跨实例或没有群聊上下文时必填。",
                 },
             },
             "required": ["card"],
@@ -140,6 +154,7 @@ class IMProfileSetGroupCardTool(_BaseIMProfileTool):
     ) -> ToolExecResult:
         plugin = self.plugin
         event = self._get_event(context)
+        platform_id = self._as_text(kwargs.get("platform_id")) or None
         if not plugin or not event:
             return "修改群名片失败，请在消息上下文中重试。"
 
@@ -147,7 +162,9 @@ class IMProfileSetGroupCardTool(_BaseIMProfileTool):
         group_id = self._as_text(kwargs.get("group_id", ""))
         return await plugin._run_llm_tool(
             "set_group_card",
-            lambda: plugin.set_group_card(event, card, group_id or None),
+            lambda: plugin.set_group_card(
+                event, card, group_id or None, platform_id=platform_id
+            ),
             "修改群名片失败，请稍后重试。",
         )
 
@@ -160,10 +177,11 @@ class IMProfileGetAvatarTool(_BaseIMProfileTool):
         default_factory=lambda: {
             "type": "object",
             "properties": {
+                "platform_id": _platform_id_schema(),
                 "user_id": {
                     "type": "string",
                     "description": "可选。QQ 号或当前官机下的用户 OpenID，省略时查询 Bot 自身。",
-                }
+                },
             },
         }
     )
@@ -202,6 +220,7 @@ class IMProfileGetAvatarTool(_BaseIMProfileTool):
     ) -> ToolExecResult:
         plugin = self.plugin
         event = self._get_event(context)
+        platform_id = self._as_text(kwargs.get("platform_id")) or None
         if not plugin or not event:
             return "查询头像失败，请在消息上下文中重试。"
 
@@ -211,6 +230,7 @@ class IMProfileGetAvatarTool(_BaseIMProfileTool):
             target_user_id, avatar_url, is_self = await plugin.get_avatar_info(
                 event,
                 user_id or None,
+                platform_id=platform_id,
             )
 
             owner_desc = "机器人自身" if is_self else f"用户 {target_user_id}"

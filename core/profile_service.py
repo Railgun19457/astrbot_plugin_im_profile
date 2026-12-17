@@ -6,7 +6,7 @@ from urllib.parse import quote
 from astrbot.api.event import AstrMessageEvent
 from astrbot.api.star import Context
 
-from ..platforms.base import IMProfilePlatformAdapter
+from ..platforms.base import IMProfilePlatformAdapter, ProfileTarget
 from ..platforms.qq_adapter import QQProfileAdapter
 
 OFFICIAL_PLATFORMS = frozenset({"qq_official", "qq_official_webhook"})
@@ -28,8 +28,30 @@ class IMProfileService:
         self._adapters = dict(adapters)
         self._context = context
 
-    def _resolve_adapter(self, event: AstrMessageEvent) -> IMProfilePlatformAdapter:
-        platform_name = str(event.get_platform_name() or "").strip().lower()
+    def _resolve_target(
+        self, event: AstrMessageEvent, platform_id: str | None
+    ) -> ProfileTarget:
+        current_id = event.get_platform_id() or ""
+        target_id = (platform_id or "").strip() or current_id
+        if target_id != current_id:
+            if not event.is_admin():
+                raise RuntimeError("仅管理员可指定其他平台实例。")
+            platform = (
+                self._context.get_platform_inst(target_id) if self._context else None
+            )
+            if platform is None:
+                raise RuntimeError(f"找不到平台实例 {target_id}，请检查 platform_id。")
+            return ProfileTarget(target_id, platform.meta().name, None, platform)
+
+        name = str(event.get_platform_name() or "").strip().lower()
+        platform = None
+        if target_id and self._context and name in self._adapters:
+            platform = self._context.get_platform_inst(target_id)
+            if platform is not None and platform.meta().name != name:
+                raise RuntimeError("当前平台实例类型与事件不匹配。")
+        return ProfileTarget(target_id, name, event, platform)
+
+    def _resolve_adapter(self, platform_name: str) -> IMProfilePlatformAdapter:
         if not platform_name:
             raise RuntimeError("无法识别当前消息平台。")
         adapter = self._adapters.get(platform_name)
@@ -49,10 +71,12 @@ class IMProfileService:
         nickname: str,
         personal_note: str,
         sex: str,
+        platform_id: str | None = None,
     ) -> str:
-        adapter = self._resolve_adapter(event)
+        target = self._resolve_target(event, platform_id)
+        adapter = self._resolve_adapter(target.platform_name)
         await adapter.set_profile(
-            event=event,
+            target=target,
             nickname=nickname,
             personal_note=personal_note,
             sex=sex,
@@ -69,14 +93,20 @@ class IMProfileService:
         suffix = f"（{', '.join(changed_items)}）" if changed_items else ""
         return f"资料已更新{suffix}。"
 
-    async def set_avatar(self, event: AstrMessageEvent, avatar_url: str) -> str:
-        adapter = self._resolve_adapter(event)
-        await adapter.set_avatar(event=event, avatar_url=avatar_url)
+    async def set_avatar(
+        self, event: AstrMessageEvent, avatar_url: str, platform_id: str | None = None
+    ) -> str:
+        target = self._resolve_target(event, platform_id)
+        adapter = self._resolve_adapter(target.platform_name)
+        await adapter.set_avatar(target=target, avatar_url=avatar_url)
         return "头像已更新。"
 
-    async def set_signature(self, event: AstrMessageEvent, signature: str) -> str:
-        adapter = self._resolve_adapter(event)
-        await adapter.set_signature(event=event, signature=signature)
+    async def set_signature(
+        self, event: AstrMessageEvent, signature: str, platform_id: str | None = None
+    ) -> str:
+        target = self._resolve_target(event, platform_id)
+        adapter = self._resolve_adapter(target.platform_name)
+        await adapter.set_signature(target=target, signature=signature)
         return "个性签名已更新。"
 
     async def set_group_card(
@@ -84,38 +114,31 @@ class IMProfileService:
         event: AstrMessageEvent,
         card: str,
         group_id: str | None,
+        platform_id: str | None = None,
     ) -> str:
-        adapter = self._resolve_adapter(event)
-        await adapter.set_group_card(event=event, card=card, group_id=group_id)
-
-        target_group_id = (group_id or "").strip() or str(
-            event.get_group_id() or ""
-        ).strip()
+        target = self._resolve_target(event, platform_id)
+        adapter = self._resolve_adapter(target.platform_name)
+        target_group_id = (group_id or "").strip()
+        if not target_group_id and target.event is not None:
+            target_group_id = str(target.event.get_group_id() or "").strip()
         if not target_group_id:
-            raise ValueError("当前消息不在群聊中，且未提供 group_id。")
+            raise ValueError("跨实例或没有群聊上下文时，请提供 group_id。")
+        await adapter.set_group_card(target=target, card=card, group_id=target_group_id)
         return f"个人群名片已更新（群 {target_group_id}）。"
 
-    def resolve_avatar(
+    async def get_avatar_info(
         self,
         event: AstrMessageEvent,
         user_id: str | None,
+        platform_id: str | None = None,
     ) -> tuple[str, str, bool]:
-        adapter = self._resolve_adapter(event)
-        requested_user_id = (user_id or "").strip()
-        target_user_id = requested_user_id or str(event.get_self_id() or "").strip()
-        if not target_user_id:
-            raise ValueError("无法获取目标用户 ID，请显式传入 user_id。")
-
-        avatar_url = adapter.get_avatar_url(target_user_id)
-        return target_user_id, avatar_url, not bool(requested_user_id)
-
-    async def get_avatar_info(
-        self, event: AstrMessageEvent, user_id: str | None
-    ) -> tuple[str, str, bool]:
-        if event.get_platform_name() not in OFFICIAL_PLATFORMS:
-            return self.resolve_avatar(event, user_id)
-
+        destination = self._resolve_target(event, platform_id)
         target = (user_id or "").strip()
+        if destination.platform_name not in OFFICIAL_PLATFORMS:
+            adapter = self._resolve_adapter(destination.platform_name)
+            resolved_id = target or await adapter.get_self_id(destination)
+            return resolved_id, adapter.get_avatar_url(resolved_id), not target
+
         if target and target.isascii() and target.isdecimal() and len(target) <= 12:
             return target, QQProfileAdapter().get_avatar_url(target), False
 
@@ -124,7 +147,7 @@ class IMProfileService:
             raise RuntimeError(OFFICIAL_UNAVAILABLE)
         from astrbot.api.star import ServiceUnavailableError
 
-        platform_id = event.get_platform_id()
+        platform_id = destination.platform_id
         try:
             service = await services.require(
                 OFFICIAL_PROVIDER, OFFICIAL_SERVICE, timeout=0
@@ -150,8 +173,15 @@ class IMProfileService:
             raise RuntimeError("官机资料中没有可用的头像 URL。")
         return str(data.get("id") or platform_id), avatar, True
 
-    async def get_avatar_url(self, event: AstrMessageEvent, user_id: str | None) -> str:
-        target_user_id, avatar_url, is_self = await self.get_avatar_info(event, user_id)
+    async def get_avatar_url(
+        self,
+        event: AstrMessageEvent,
+        user_id: str | None,
+        platform_id: str | None = None,
+    ) -> str:
+        target_user_id, avatar_url, is_self = await self.get_avatar_info(
+            event, user_id, platform_id
+        )
         if not is_self:
             return f"用户 {target_user_id} 的头像 URL: {avatar_url}"
         return f"机器人自身头像 URL: {avatar_url}"

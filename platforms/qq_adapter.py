@@ -2,17 +2,16 @@ from __future__ import annotations
 
 import base64
 from pathlib import Path
+from typing import ClassVar
 from urllib.parse import unquote, urlparse
 
-from astrbot.api.event import AstrMessageEvent
-
-from .base import IMProfilePlatformAdapter
+from .base import IMProfilePlatformAdapter, ProfileTarget
 
 
 class QQProfileAdapter(IMProfilePlatformAdapter):
     platform_name = "aiocqhttp"
     _AVATAR_URL_TEMPLATE = "https://q4.qlogo.cn/headimg_dl?dst_uin={user_id}&spec=640"
-    _SEX_MAP = {
+    _SEX_MAP: ClassVar[dict[str, str]] = {
         "male": "male",
         "m": "male",
         "男": "male",
@@ -25,12 +24,34 @@ class QQProfileAdapter(IMProfilePlatformAdapter):
     }
 
     @staticmethod
-    def _get_client(event: AstrMessageEvent):
-        bot = getattr(event, "bot", None)
-        api = getattr(bot, "api", None)
-        if bot is None or api is None:
-            raise RuntimeError("当前事件未提供 QQ 协议客户端，无法调用 NapCat API。")
+    def _get_client(target: ProfileTarget):
+        bot = getattr(target.event, "bot", None)
+        if getattr(bot, "api", None) is None and target.platform is not None:
+            bot = target.platform.get_client()
+        if getattr(bot, "api", None) is None:
+            raise RuntimeError(
+                f"无法获取平台实例 {target.platform_id} 的 QQ 客户端，请检查 NapCat 连接。"
+            )
         return bot
+
+    @staticmethod
+    async def _login_field(client, field: str) -> str:
+        info = await client.api.call_action("get_login_info")
+        if isinstance(info, dict):
+            for record in (info, info.get("data")):
+                if isinstance(record, dict):
+                    value = str(record.get(field) or "").strip()
+                    if value:
+                        return value
+        return ""
+
+    async def get_self_id(self, target: ProfileTarget) -> str:
+        self_id = str(target.event.get_self_id() or "").strip() if target.event else ""
+        if not self_id.isdecimal() or int(self_id) == 0:
+            self_id = await self._login_field(self._get_client(target), "user_id")
+        if not self_id.isdecimal() or int(self_id) == 0:
+            raise RuntimeError("无法获取目标机器人登录的 QQ 号。")
+        return self_id
 
     @classmethod
     def _normalize_sex(cls, sex: str) -> str:
@@ -70,7 +91,7 @@ class QQProfileAdapter(IMProfilePlatformAdapter):
             return None
 
         lowered = text.lower()
-        if lowered.startswith("http://") or lowered.startswith("https://"):
+        if lowered.startswith(("http://", "https://")):
             return None
         if lowered.startswith("base64://"):
             return None
@@ -98,29 +119,9 @@ class QQProfileAdapter(IMProfilePlatformAdapter):
         raw_path = cls._normalize_windows_drive_prefix(text)
         return Path(raw_path).expanduser().resolve()
 
-    @staticmethod
-    async def _resolve_required_nickname(client, nickname: str) -> str:
-        nickname_text = nickname.strip()
-        if nickname_text:
-            return nickname_text
-
-        login_info = await client.api.call_action("get_login_info")
-        resolved_nickname = ""
-
-        if isinstance(login_info, dict):
-            resolved_nickname = str(login_info.get("nickname", "")).strip()
-            if not resolved_nickname:
-                data = login_info.get("data")
-                if isinstance(data, dict):
-                    resolved_nickname = str(data.get("nickname", "")).strip()
-
-        if not resolved_nickname:
-            raise ValueError("nickname 不能为空，且无法自动获取当前昵称。")
-        return resolved_nickname
-
     async def set_profile(
         self,
-        event: AstrMessageEvent,
+        target: ProfileTarget,
         nickname: str,
         personal_note: str,
         sex: str,
@@ -132,8 +133,10 @@ class QQProfileAdapter(IMProfilePlatformAdapter):
         if not (nickname_text or personal_note_text or sex_text):
             raise ValueError("请至少提供一个待更新字段：nickname/personal_note/sex。")
 
-        client = self._get_client(event)
-        required_nickname = await self._resolve_required_nickname(client, nickname_text)
+        client = self._get_client(target)
+        required_nickname = nickname_text or await self._login_field(client, "nickname")
+        if not required_nickname:
+            raise ValueError("nickname 不能为空，且无法自动获取当前昵称。")
 
         payload: dict[str, str] = {"nickname": required_nickname}
         if personal_note_text:
@@ -143,12 +146,12 @@ class QQProfileAdapter(IMProfilePlatformAdapter):
 
         await client.api.call_action("set_qq_profile", **payload)
 
-    async def set_avatar(self, event: AstrMessageEvent, avatar_url: str) -> None:
+    async def set_avatar(self, target: ProfileTarget, avatar_url: str) -> None:
         url_text = avatar_url.strip()
         if not url_text:
             raise ValueError("avatar_url 不能为空。")
 
-        client = self._get_client(event)
+        client = self._get_client(target)
         local_path = self._resolve_local_avatar_path(url_text)
 
         if local_path is None:
@@ -161,34 +164,28 @@ class QQProfileAdapter(IMProfilePlatformAdapter):
         encoded = base64.b64encode(local_path.read_bytes()).decode("ascii")
         await client.api.call_action("set_qq_avatar", file=f"base64://{encoded}")
 
-    async def set_signature(self, event: AstrMessageEvent, signature: str) -> None:
+    async def set_signature(self, target: ProfileTarget, signature: str) -> None:
         long_nick = signature.strip()
         if not long_nick:
             raise ValueError("signature 不能为空。")
 
-        client = self._get_client(event)
+        client = self._get_client(target)
         await client.api.call_action("set_self_longnick", longNick=long_nick)
 
     async def set_group_card(
         self,
-        event: AstrMessageEvent,
+        target: ProfileTarget,
         card: str,
-        group_id: str | None,
+        group_id: str,
     ) -> None:
         card_text = card.strip()
         if not card_text:
             raise ValueError("card 不能为空。")
 
-        event_group_id = str(event.get_group_id() or "").strip()
-        target_group_id = (group_id or "").strip() or event_group_id
-        if not target_group_id:
-            raise ValueError("当前消息不在群聊中，且未提供 group_id。")
+        group_id_num = self._parse_numeric_id(group_id, "group_id")
+        self_id_num = int(await self.get_self_id(target))
 
-        self_id = str(event.get_self_id() or "").strip()
-        group_id_num = self._parse_numeric_id(target_group_id, "group_id")
-        self_id_num = self._parse_numeric_id(self_id, "self_id")
-
-        client = self._get_client(event)
+        client = self._get_client(target)
         await client.api.call_action(
             "set_group_card",
             group_id=group_id_num,
